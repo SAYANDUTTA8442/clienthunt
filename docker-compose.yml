@@ -1,0 +1,22 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: xenith
+      POSTGRES_PASSWORD: xenith
+      POSTGRES_DB: clienthunt
+    ports:
+      # 127.0.0.1 = reachable only from this laptop (not from the venue network).
+      # Host port 5433 avoids clashing with a Postgres already installed on port 5432.
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U xenith -d clienthunt"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:
