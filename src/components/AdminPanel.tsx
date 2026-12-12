@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import UsersPanel from "./UsersPanel";
+import TeamEditor, { OnspotPanel } from "./TeamEditor";
+import AdminSubmission from "./AdminSubmission";
 import { PHASES, PHASE_LABEL, type Phase } from "@/lib/schedule";
 
 type Team = {
-  id: string; code: string; name: string; semester: string | null; checked_in_at: string | null;
+  id: string; code: string; name: string; semester: string | null; checked_in_at: string | null; onspot: boolean;
   has_password: boolean; leader_name: string; leader_email: string; member_count: number; present_count: number;
   qr_mail: string | null; creds_mail: string | null; mail_error: string | null;
   project_url: string | null; project_check: string | null; logo_mode: string | null; logo_check: string | null;
@@ -40,12 +42,14 @@ function MailBadge({ s }: { s: string | null }) {
 }
 
 export default function AdminPanel({ canManageUsers }: { canManageUsers: boolean }) {
-  const [tab, setTab] = useState<"teams" | "import" | "settings" | "log" | "users">("teams");
+  const [tab, setTab] = useState<"teams" | "submission" | "leaderboard" | "import" | "settings" | "log" | "users">("teams");
+  const [subTeam, setSubTeam] = useState<string | null>(null);
   const [teams, setTeams] = useState<Team[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
   const [site, setSite] = useState<Site | null>(null);
   const [filter, setFilter] = useState("");
   const [toast, setToast] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const r = await fetch("/api/admin/teams", { cache: "no-store" });
@@ -99,18 +103,24 @@ export default function AdminPanel({ canManageUsers }: { canManageUsers: boolean
         </div>
       )}
 
+      {site && <OnspotPanel registerUrl={`${site.base}/register`} />}
+
       <div className="tabs">
-        {(["teams", "import", "settings", "log", ...(canManageUsers ? ["users"] : [])] as const).map((t) => (
+        {(["teams", "submission", "leaderboard", "import", "settings", "log", ...(canManageUsers ? ["users"] : [])] as const).map((t) => (
           <button key={t} className={`btn small ${tab === t ? "" : "ghost"}`} onClick={() => setTab(t as typeof tab)}>
-            {t === "teams" ? "TEAMS" : t === "import" ? "IMPORT CSV" : t === "settings" ? "SCHEDULE & PROBLEM" : t === "log" ? "ACTIVITY LOG" : "STAFF ACCOUNTS"}
+            {t === "teams" ? "TEAMS" : t === "submission" ? "ENTER SUBMISSION" : t === "leaderboard" ? "FINAL LEADERBOARD" : t === "import" ? "IMPORT CSV" : t === "settings" ? "SCHEDULE & PROBLEM" : t === "log" ? "ACTIVITY LOG" : "STAFF ACCOUNTS"}
           </button>
         ))}
         <a className="btn small ghost" href="/api/admin/submissions">EXPORT SUBMISSIONS</a>
+        <a className="btn small ghost" href="/api/admin/checkins">EXPORT CHECKED-IN MEMBERS</a>
+        <a className="btn small ghost" href="/api/admin/checkins?attended=1">EXPORT ATTENDEES ONLY</a>
       </div>
 
       {toast && <div className="msg info" onClick={() => setToast("")}>{toast}</div>}
 
       {tab === "teams" && (
+        <>
+        {editing && <TeamEditor key={editing} id={editing} onClose={() => setEditing(null)} onSaved={(m) => { setToast(m); void load(); }} />}
         <div className="panel">
           <input className="input" placeholder="Search team, code or leader email" value={filter} onChange={(e) => setFilter(e.target.value)} />
           <div className="tablewrap" style={{ marginTop: 14 }}>
@@ -121,7 +131,7 @@ export default function AdminPanel({ canManageUsers }: { canManageUsers: boolean
               <tbody>
                 {shown.map((t) => (
                   <tr key={t.id}>
-                    <td><b>{t.name}</b><br /><span className="muted">{t.code} &middot; {t.checked_in_at && t.present_count > 0 ? `${t.present_count} of ${t.member_count} present` : `${t.member_count} members`}</span></td>
+                    <td><b>{t.name}</b> {t.onspot && <span className="badge yellow">ON-SPOT</span>}<br /><span className="muted">{t.code} &middot; {t.checked_in_at && t.present_count > 0 ? `${t.present_count} of ${t.member_count} present` : `${t.member_count} members`}</span></td>
                     <td>{t.leader_name}<br /><span className="muted">{t.leader_email}</span></td>
                     <td><MailBadge s={t.qr_mail} /></td>
                     <td>{t.checked_in_at ? <span className="badge green">IN {time(t.checked_in_at)}</span> : <span className="badge gray">WAITING</span>}</td>
@@ -130,16 +140,16 @@ export default function AdminPanel({ canManageUsers }: { canManageUsers: boolean
                       {t.mail_error && <div className="bad" style={{ fontSize: 16, maxWidth: 220 }}>{t.mail_error}</div>}
                     </td>
                     <td>
-                      {t.project_url ? (
+                      {t.project_url || t.logo_mode ? (
                         <>
-                          <a href={t.project_url} target="_blank" rel="noreferrer noopener">link</a>{" "}
+                          {t.project_url ? <a href={t.project_url} target="_blank" rel="noreferrer noopener">link</a> : <span className="muted">no link</span>}{" "}
                           {t.project_check === "UNVERIFIED" && <span className="badge yellow">LINK UNVERIFIED</span>}
                           <br />
                           {t.logo_mode === "UPLOAD" ? (
                             <a href={`/api/logo/${t.id}`} target="_blank" rel="noreferrer">logo (upload)</a>
-                          ) : (
-                            <span className="muted">logo (drive)</span>
-                          )}
+                          ) : t.logo_mode === "DRIVE" ? (
+                            <span className="muted">logo (link)</span>
+                          ) : <span className="muted">no logo</span>}
                           <br /><span className="muted">{time(t.submitted_at)}</span>
                         </>
                       ) : <span className="muted">-</span>}
@@ -156,6 +166,8 @@ export default function AdminPanel({ canManageUsers }: { canManageUsers: boolean
                     </td>
                     <td>
                       <div className="row">
+                        <button className="btn small ghost" onClick={() => { setSubTeam(t.id); setTab("submission"); }}>SUBMISSION</button>
+                        <button className="btn small ghost" onClick={() => { setEditing(t.id); window.scrollTo({ top: 0, behavior: "smooth" }); }}>EDIT</button>
                         {!t.checked_in_at && <button className="btn small ghost" onClick={() => resend(t, "QR")}>RESEND QR</button>}
                         {t.checked_in_at && <button className="btn small ghost" onClick={() => resend(t, "CREDENTIALS")}>NEW PASSWORD</button>}
                       </div>
@@ -167,13 +179,99 @@ export default function AdminPanel({ canManageUsers }: { canManageUsers: boolean
             </table>
           </div>
         </div>
+        </>
       )}
 
+      {tab === "submission" && <AdminSubmission teams={teams.map((t) => ({ id: t.id, name: t.name, code: t.code }))} preselect={subTeam} onSaved={load} />}
+      {tab === "leaderboard" && <LeaderboardTab />}
       {tab === "import" && <ImportTab onDone={load} />}
       {tab === "settings" && <SettingsTab />}
       {tab === "log" && <LogTab />}
       {tab === "users" && canManageUsers && <UsersPanel />}
     </>
+  );
+}
+
+type Standing = {
+  rank: number | null; tied: boolean; complete: boolean; teamId: string; code: string; name: string; semester: string | null;
+  leaderName: string; memberCount: number; presentCount: number; checkedIn: boolean;
+  demo: number | null; web: number | null; graphics: number | null; total: number; marked: number;
+};
+
+function LeaderboardTab() {
+  const [d, setD] = useState<{ max: number; ranked: number; pending: number; standings: Standing[] } | null>(null);
+  const [err, setErr] = useState("");
+
+  const load = useCallback(async () => {
+    const r = await fetch("/api/admin/leaderboard", { cache: "no-store" });
+    if (r.status === 401) return void (window.location.href = "/staff");
+    if (!r.ok) return void setErr((await r.json().catch(() => ({}))).error ?? "Could not load the leaderboard.");
+    setErr("");
+    setD(await r.json());
+  }, []);
+  useEffect(() => {
+    void load();
+    const id = setInterval(load, 8000);
+    return () => clearInterval(id);
+  }, [load]);
+
+  if (err) return <div className="panel"><div className="msg error">{err}</div></div>;
+  if (!d) return <div className="panel muted">Loading...</div>;
+  const fin = d.standings.filter((s) => s.complete);
+  const wait = d.standings.filter((s) => !s.complete);
+  const medal = (r: number | null) => (r === 1 ? "\u{1F947}" : r === 2 ? "\u{1F948}" : r === 3 ? "\u{1F949}" : "");
+  const n = (v: number | null) => (v === null ? "-" : v);
+
+  return (
+    <div className="panel">
+      <h2>FINAL LEADERBOARD</h2>
+      <p className="muted">
+        Ranked by total marks out of {d.max}. Only teams with all three categories marked are ranked; tied teams share a rank.
+        Updates live as marks come in.
+      </p>
+      <div className="row">
+        <a className="btn small" href="/api/admin/leaderboard?format=csv">EXPORT LEADERBOARD CSV</a>
+        <span className="muted">{d.ranked} ranked &middot; {d.pending} still waiting for marks</span>
+      </div>
+      {fin.some((s) => s.tied && (s.rank ?? 99) <= 3) && (
+        <div className="msg info" style={{ marginTop: 14 }}>There is a tie inside the top 3 - decide it before announcing winners.</div>
+      )}
+      <div className="tablewrap" style={{ marginTop: 14 }}>
+        <table>
+          <thead><tr><th>RANK</th><th>TEAM</th><th>DEMO /10</th><th>WEB /25</th><th>GRAPHICS /15</th><th>TOTAL /{d.max}</th></tr></thead>
+          <tbody>
+            {fin.map((s) => (
+              <tr key={s.teamId}>
+                <td><b>{medal(s.rank)} #{s.rank}</b> {s.tied && <span className="badge yellow">TIE</span>}</td>
+                <td><b>{s.name}</b><br /><span className="muted">{s.code} &middot; {s.leaderName}{s.checkedIn && s.presentCount > 0 ? ` · ${s.presentCount} of ${s.memberCount} present` : ""}</span></td>
+                <td>{n(s.demo)}</td><td>{n(s.web)}</td><td>{n(s.graphics)}</td>
+                <td><b>{s.total}</b></td>
+              </tr>
+            ))}
+            {fin.length === 0 && <tr><td colSpan={6} className="muted">No team has all three marks yet.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      {wait.length > 0 && (
+        <>
+          <h2 style={{ marginTop: 26 }}>NOT RANKED YET</h2>
+          <div className="tablewrap">
+            <table>
+              <thead><tr><th>TEAM</th><th>DEMO</th><th>WEB</th><th>GRAPHICS</th><th>MARKED</th></tr></thead>
+              <tbody>
+                {wait.map((s) => (
+                  <tr key={s.teamId}>
+                    <td><b>{s.name}</b><br /><span className="muted">{s.code}</span></td>
+                    <td>{n(s.demo)}</td><td>{n(s.web)}</td><td>{n(s.graphics)}</td>
+                    <td><span className="badge gray">{s.marked}/3</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 

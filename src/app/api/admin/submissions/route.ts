@@ -18,8 +18,8 @@ export async function GET() {
   const base = await getBaseUrl();
 
   const rows = await q<{
-    team_id: string; code: string; name: string; leader_email: string; project_url: string; project_kind: string;
-    project_check: string; logo_mode: string; logo_drive_url: string | null; logo_check: string; updated_at: Date;
+    team_id: string; code: string; name: string; leader_email: string; project_url: string | null; project_kind: string | null;
+    project_check: string | null; logo_mode: string | null; logo_drive_url: string | null; logo_check: string | null; updated_at: Date;
     created_at: Date; demo: number | null; web: number | null; graphics: number | null; total: number | null;
   }>(
     `SELECT t.id AS team_id, t.code, t.name, l.email AS leader_email, s.project_url, s.project_kind, s.project_check,
@@ -43,7 +43,7 @@ export async function GET() {
       project_kind: r.project_kind,
       project_check: r.project_check,
       logo_source: r.logo_mode,
-      logo_link: r.logo_mode === "DRIVE" ? safe(r.logo_drive_url) : `${base}/api/logo/${r.team_id}`,
+      logo_link: r.logo_mode === "DRIVE" ? safe(r.logo_drive_url) : r.logo_mode === "UPLOAD" ? `${base}/api/logo/${r.team_id}` : "",
       first_submitted_at: r.created_at.toISOString(),
       last_updated_at: r.updated_at.toISOString(),
       demo_marks_out_of_10: r.demo ?? "",

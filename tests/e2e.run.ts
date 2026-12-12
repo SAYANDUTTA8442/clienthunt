@@ -666,6 +666,106 @@ async function main() {
   assert.ok((await pool().query("SELECT count(*)::int n FROM rate_limits WHERE key LIKE 'login:%CH-RLTST'")).rows[0].n >= 1, "counters live in Postgres");
   ok("hardening: health, CSRF block, security headers, request id, distributed rate limit");
 
+  // ---- on-spot registration + admin team editing ----
+  {
+    const walkIn = client();
+    const T = { name: "Walk-In Wizards", semester: "5th", members: [
+      { name: "Wanda", email: "Wanda@Example.org", phone: "", isLeader: true },
+      { name: "Wade", email: "wade@example.org", phone: "", isLeader: false },
+    ] };
+    assert.equal((await walkIn.json("/api/register", T)).status, 403, "closed by default");
+    assert.equal((await client().json("/api/admin/onspot", { open: true }, "PUT")).status, 401, "anonymous cannot open it");
+    assert.equal((await owner.json("/api/admin/onspot", { open: true }, "PUT")).status, 200);
+    assert.equal((await walkIn.json("/api/register", { ...T, members: [{ name: "W", email: "nope", isLeader: true }] })).status, 400, "validated server-side");
+    const reg = await walkIn.json("/api/register", T);
+    assert.equal(reg.status, 200);
+    const created = (await pool().query("SELECT id, code, checked_in_at, (SELECT count(*)::int FROM members m WHERE m.team_id=t.id AND m.attended) AS present FROM teams t WHERE name=$1", [T.name])).rows[0];
+    assert.ok(created.checked_in_at && created.present === 2, "created already checked in, everyone present - no QR scan needed");
+    assert.equal((await pool().query("SELECT count(*)::int n FROM mail_jobs WHERE team_id=$1 AND type='CREDENTIALS'", [created.id])).rows[0].n, 1, "credentials mail queued for later logins");
+    assert.equal((await walkIn.call("/dashboard")).status, 200, "signed in straight away, even before any password exists");
+    assert.equal((await walkIn.call("/api/admin/teams")).status, 401, "a participant session is not staff");
+    assert.equal((await client().json("/api/register", { ...T, name: "walk-in wizards", members: [{ name: "Z", email: "z@example.org", isLeader: true }] })).status, 409, "duplicate name (any case)");
+    assert.equal((await client().json("/api/register", { ...T, name: "Other Team", members: [{ name: "Z", email: "WADE@example.org", isLeader: true }] })).status, 409, "email already in a team");
+    assert.equal((await owner.json("/api/admin/onspot", { open: false }, "PUT")).status, 200);
+    assert.equal((await client().json("/api/register", { ...T, name: "Late Team", members: [{ name: "L", email: "l@example.org", isLeader: true }] })).status, 403, "closed again");
+
+    // admin edits (works for on-spot and imported teams alike)
+    const [lead, other] = (await pool().query("SELECT id FROM members WHERE team_id=$1 ORDER BY is_leader DESC", [created.id])).rows.map((r) => r.id as string);
+    const patch = (body: unknown, cl = owner, id = created.id) => cl.json(`/api/admin/teams/${id}`, body, "PATCH");
+    assert.equal((await patch({ name: "x" }, client())).status, 401);
+    assert.equal((await patch({ name: "Walk-In Wizards Reloaded", semester: "6th", members: [
+      { id: lead, name: "Wanda R", email: "wanda.r@example.org", isLeader: false },
+      { id: other, name: "Wade", email: "wade@example.org", isLeader: true },
+      { name: "Willa", email: "willa@example.org", isLeader: false },
+    ] })).status, 200);
+    const after = (await pool().query("SELECT t.name, t.code, t.checked_in_at IS NOT NULL AS checked_in, (SELECT email FROM members WHERE team_id=t.id AND is_leader) AS leader, (SELECT count(*)::int FROM members WHERE team_id=t.id) AS n FROM teams t WHERE t.id=$1", [created.id])).rows[0];
+    assert.deepEqual([after.name, after.code, after.checked_in, after.leader, after.n], ["Walk-In Wizards Reloaded", created.code, true, "wade@example.org", 3], "edits applied; code and check-in untouched");
+    assert.equal((await patch({ members: [{ id: lead, name: "A", email: "a@example.org", isLeader: false }] })).status, 400, "exactly one leader");
+    assert.equal((await patch({ members: [{ id: (await pool().query("SELECT id FROM members WHERE team_id<>$1 LIMIT 1", [created.id])).rows[0].id, name: "A", email: "a@example.org", isLeader: true }] })).status, 400, "cannot adopt another team's member");
+    assert.equal((await patch({ name: "y" }, owner, "not-a-uuid")).status, 404);
+    assert.ok((await pool().query("SELECT 1 FROM activity_log WHERE action='TEAM_UPDATED' AND detail::text NOT LIKE '%@%'")).rowCount, "team edits are audited, without e-mail addresses");
+    ok("on-spot registration (closed by default, auto check-in, instant login, dedupe) + admin team editing");
+  }
+
+  // ---- admin-entered submissions: no window / link / format rules, manual timestamp ----
+  {
+    const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    const teamId = (await pool().query("SELECT id FROM teams WHERE name LIKE 'Walk-In Wizards%'")).rows[0].id as string;
+    const url = `/api/admin/teams/${teamId}/submission`;
+    const put = (fields: Record<string, string | Blob>, cl = owner, file?: string) => {
+      const fd = new FormData();
+      for (const [k, v] of Object.entries(fields)) fd.set(k, v, ...(v instanceof Blob && file ? [file] : []) as []);
+      return cl.call(url, { method: "PUT", body: fd });
+    };
+    const row = async () => (await pool().query("SELECT project_url, project_kind, project_check, logo_mode, logo_path, created_at, updated_at FROM submissions WHERE team_id=$1", [teamId])).rows[0];
+    const before = (await pool().query("SELECT count(*)::int n FROM submissions WHERE team_id=$1", [teamId])).rows[0].n;
+    assert.equal(before, 0, "this team has not submitted yet");
+
+    assert.equal((await put({ projectUrl: "https://x.org" }, client())).status, 401, "staff only");
+    assert.equal((await put({})).status, 422, "an empty entry is refused");
+    assert.equal((await put({ projectUrl: "javascript:alert(1)" })).status, 422, "dangerous scheme refused");
+    assert.equal((await put({ logoFile: new Blob([Buffer.from("<svg><script>alert(1)</script></svg>")]) }, owner, "x.png")).status, 422, "image is checked by content, not name");
+    assert.equal((await put({ projectUrl: "x", submittedAt: "whenever" })).status, 422);
+    assert.equal((await pool().query("SELECT count(*)::int n FROM submissions WHERE team_id=$1", [teamId])).rows[0].n, 0, "refusals save nothing");
+
+    // link only, http + LAN address: things a team could never submit
+    assert.equal((await put({ projectUrl: "http://192.168.1.20:3000/demo" })).status, 200);
+    let r = await row();
+    assert.deepEqual([r.project_url, r.project_kind, r.logo_mode], ["http://192.168.1.20:3000/demo", "WEBSITE", null], "link-only entry");
+    const firstCreated = r.created_at as Date;
+
+    // image only (added to the existing entry; the link is kept)
+    assert.equal((await put({ logoFile: new Blob([PNG], { type: "image/png" }) }, owner, "pic.png")).status, 200);
+    r = await row();
+    assert.deepEqual([r.project_url, r.logo_mode, !!r.logo_path], ["http://192.168.1.20:3000/demo", "UPLOAD", true], "image added, link kept");
+    assert.equal((await owner.call(`/api/logo/${teamId}`)).status, 200, "uploaded image is served to staff");
+    assert.equal(r.created_at.getTime(), firstCreated.getTime(), "no time given: first-submitted time kept");
+    assert.ok(r.updated_at.getTime() >= firstCreated.getTime());
+
+    // manual time that is earlier than every other submission => this team leads the leaderboard
+    const earliest = new Date("2020-06-01T10:00:00+05:30");
+    assert.equal((await put({ submittedAt: earliest.toISOString() })).status, 200, "time-only change on an existing entry");
+    r = await row();
+    assert.equal(r.created_at.getTime(), earliest.getTime());
+    assert.equal(r.updated_at.getTime(), earliest.getTime(), "override sets both times");
+    assert.equal((await board())[0].name.startsWith("Walk-In Wizards"), true, "leaderboard follows the manual time");
+    assert.equal(new Date((await board())[0].submittedAt!).getTime(), earliest.getTime());
+
+    // a link to an image instead of a file; the old upload file is cleaned up
+    const oldFile = r.logo_path as string;
+    assert.equal((await put({ driveUrl: "https://example.org/pic.png" })).status, 200);
+    r = await row();
+    assert.deepEqual([r.logo_mode, r.logo_path], ["DRIVE", null]);
+    assert.equal((await owner.call(`/api/logo/${teamId}`)).status, 404, "no upload any more");
+    assert.ok(oldFile, "an upload had existed");
+
+    // consumers cope with partial rows
+    for (const p of ["/api/admin/teams", "/api/admin/submissions", "/api/evaluate/teams"]) assert.equal((await owner.call(p)).status, 200, p);
+    const audit = (await pool().query("SELECT detail FROM activity_log WHERE action='SUBMISSION_SAVED' AND detail->>'byAdmin'='true'")).rows;
+    assert.ok(audit.length >= 4 && audit.some((a) => a.detail.timeOverride), "admin entries are audited, time overrides included");
+    ok("admin submissions: link-only, image-only, both, manual timestamp drives the leaderboard, nothing else is restricted");
+  }
+
   console.log(`\n${passed} end-to-end groups passed`);
 }
 

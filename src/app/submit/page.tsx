@@ -13,7 +13,7 @@ export default async function SubmitPage() {
   if (!team) redirect("/login?next=/submit");
   const win = await getWindow();
 
-  const row = await q1<{ project_url: string; logo_mode: "UPLOAD" | "DRIVE"; logo_drive_url: string | null; logo_path: string | null }>(
+  const row = await q1<{ project_url: string | null; logo_mode: "UPLOAD" | "DRIVE" | null; logo_drive_url: string | null; logo_path: string | null }>(
     "SELECT project_url, logo_mode, logo_drive_url, logo_path FROM submissions WHERE team_id=$1",
     [team.id],
   );
@@ -59,8 +59,8 @@ export default async function SubmitPage() {
             existing={
               row
                 ? {
-                    projectUrl: row.project_url,
-                    logoMode: row.logo_mode,
+                    projectUrl: row.project_url ?? "",
+                    logoMode: row.logo_mode ?? "UPLOAD",
                     driveUrl: row.logo_drive_url ?? "",
                     hasUpload: row.logo_mode === "UPLOAD" && !!row.logo_path,
                     teamId: team.id,

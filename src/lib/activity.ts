@@ -18,6 +18,7 @@ export const ACTIONS = [
   "SUBMISSION_SAVED", "SUBMISSION_REJECTED",
   "SCORE_SAVED", "SCORE_CLEARED",
   "USER_CREATED", "USER_UPDATED",
+  "TEAM_UPDATED", "TEAM_REGISTERED_ONSPOT", "ONSPOT_TOGGLED",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 

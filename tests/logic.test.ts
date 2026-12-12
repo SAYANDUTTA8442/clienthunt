@@ -229,3 +229,53 @@ test("problem statement link: http(s) only, no credentials, '' clears", () => {
   for (const bad of ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "ftp://x.org/a.pdf", "not a url", "https://user:pw@example.org/a.pdf", "https://x.org/" + "a".repeat(2100)])
     assert.equal(parseProblemUrl(bad).ok, false, bad.slice(0, 30));
 });
+
+import { buildStandings, type ScoreRow } from "../src/lib/leaderboard";
+import { csvSafe } from "../src/lib/csvsafe";
+
+const row = (id: string, name: string, demo: number | null, web: number | null, graphics: number | null, first: string | null = null): ScoreRow => ({
+  team_id: id, code: `CH-${id}`, name, semester: null, leader_name: "L", leader_email: "l@x.in",
+  member_count: 3, present_count: 2, checked_in: true, demo, web, graphics, first_submitted_at: first,
+});
+
+test("Leaderboard: ranks by total, ties share a rank, incomplete teams are unranked and listed last", () => {
+  const s = buildStandings([
+    row("a", "Alpha", 8, 20, 10),          // 38
+    row("b", "Bravo", 10, 25, 15),         // 50
+    row("c", "Charlie", 9, 19, 10, "2026-01-01T10:00:00Z"), // 38, tie with Alpha
+    row("d", "Delta", 10, 25, null),       // incomplete, must NOT outrank anyone
+    row("e", "Echo", 5, 10, 5),            // 20
+  ]);
+  assert.deepEqual(s.map((x) => x.name), ["Bravo", "Charlie", "Alpha", "Echo", "Delta"]); // Charlie submitted first
+  assert.deepEqual(s.map((x) => x.rank), [1, 2, 2, 4, null]); // competition ranking: 1,2,2,4
+  assert.equal(s[1].tied && s[2].tied, true);
+  assert.equal(s[0].tied, false);
+  assert.equal(s[4].complete, false);
+  assert.equal(s[4].marked, 2);
+});
+
+test("Leaderboard: no scores at all gives no ranks; half marks add up", () => {
+  const s = buildStandings([row("a", "Alpha", null, null, null), row("b", "Bravo", 7.5, 12.5, 3.5)]);
+  assert.equal(s[0].name, "Bravo");
+  assert.equal(s[0].total, 23.5);
+  assert.equal(s[0].rank, 1);
+  assert.equal(s[1].rank, null);
+});
+
+test("CSV export: formula-looking text is neutralised", () => {
+  assert.equal(csvSafe("=HYPERLINK(1)"), "'=HYPERLINK(1)");
+  assert.equal(csvSafe(null), "");
+  assert.equal(csvSafe("Asha"), "Asha");
+});
+
+import { cleanMembers } from "../src/lib/teamdata";
+test("Team editor: attendance flag is passed through only when it is a real boolean", () => {
+  const r = cleanMembers([
+    { name: "A", email: "a@x.in", phone: "", isLeader: true, attended: true },
+    { name: "B", email: "b@x.in", phone: "", isLeader: false, attended: "yes" },
+    { name: "C", email: "c@x.in", phone: "", isLeader: false },
+    { name: "D", email: "d@x.in", phone: "", isLeader: false, attended: false },
+  ]);
+  assert.ok(r.ok);
+  if (r.ok) assert.deepEqual(r.value.map((m) => m.attended), [true, undefined, undefined, false]);
+});

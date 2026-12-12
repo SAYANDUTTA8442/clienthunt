@@ -10,7 +10,8 @@ export type SettingKey =
   | "submissionClosesAt"
   | "screenOverride"
   | "lastPhase"
-  | "baseUrl";
+  | "baseUrl"
+  | "onspotOpen";
 
 export async function getSetting(key: SettingKey): Promise<string | null> {
   const r = await q1<{ value: string }>("SELECT value FROM settings WHERE key=$1", [key]);
@@ -108,4 +109,9 @@ export async function recordPhase(phase: Phase, known?: { prev: string | null })
     ? await q("INSERT INTO settings(key,value) VALUES('lastPhase',$1) ON CONFLICT (key) DO NOTHING RETURNING key", [phase])
     : await q("UPDATE settings SET value=$1 WHERE key='lastPhase' AND value=$2 RETURNING key", [phase, prev]);
   return rows.length ? { from: prev } : null;
+}
+
+/** On-spot registration is OFF until an admin opens it. */
+export async function isOnspotOpen(): Promise<boolean> {
+  return (await getSetting("onspotOpen")) === "true";
 }

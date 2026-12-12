@@ -53,6 +53,14 @@ CREATE TABLE IF NOT EXISTS submissions (
   updated_at     timestamptz NOT NULL DEFAULT now()
 );
 
+-- Admin-entered submissions may carry only a project link or only an image, so these columns are nullable.
+-- (Team submissions through /api/submit always fill them. The CHECK constraints still apply to non-null values.)
+ALTER TABLE submissions ALTER COLUMN project_url DROP NOT NULL;
+ALTER TABLE submissions ALTER COLUMN project_kind DROP NOT NULL;
+ALTER TABLE submissions ALTER COLUMN project_check DROP NOT NULL;
+ALTER TABLE submissions ALTER COLUMN logo_mode DROP NOT NULL;
+ALTER TABLE submissions ALTER COLUMN logo_check DROP NOT NULL;
+
 CREATE TABLE IF NOT EXISTS checkin_log (
   id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   team_id    uuid REFERENCES teams(id) ON DELETE SET NULL,

@@ -140,3 +140,69 @@ test("SSRF guard: private IPv4 is blocked in every IPv6 spelling; public address
     assert.equal(isPrivateIp(ip), false, ip);
   assert.equal(isPrivateIp("garbage"), true);
 });
+
+import { teamCodeRequired, teamLoginMode, teamPasswordRequired } from "../src/lib/teamlogin";
+test("team login mode: default is password; explicit modes and the legacy flag are honoured; production warns when relaxed", () => {
+  assert.equal(teamLoginMode({}), "password");
+  for (const v of ["", "false", "1", "TRUE", "yes"]) assert.equal(teamLoginMode({ TEAM_LOGIN_NO_PASSWORD: v }), "password", v);
+  assert.equal(teamLoginMode({ TEAM_LOGIN_NO_PASSWORD: "true" }), "code-email");
+  assert.equal(teamLoginMode({ TEAM_LOGIN_MODE: "Email-Only" }), "email-only");
+  assert.equal(teamLoginMode({ TEAM_LOGIN_MODE: "bogus" }), "password", "unknown value fails closed");
+  assert.equal(teamLoginMode({ TEAM_LOGIN_MODE: "password", TEAM_LOGIN_NO_PASSWORD: "true" }), "password", "explicit mode wins");
+  assert.deepEqual([teamPasswordRequired({}), teamCodeRequired({})], [true, true]);
+  assert.deepEqual([teamPasswordRequired({ TEAM_LOGIN_MODE: "email-only" }), teamCodeRequired({ TEAM_LOGIN_MODE: "email-only" })], [false, false]);
+  assert.match(checkEnv({ ...good, TEAM_LOGIN_MODE: "email-only" }, "web").warnings.join(), /ONE member/);
+  assert.match(checkEnv({ ...good, TEAM_LOGIN_NO_PASSWORD: "true" }, "web").warnings.join(), /no password/);
+  assert.doesNotMatch(checkEnv(good, "web").warnings.join(), /Team login|email-only/);
+});
+
+// ---------------------------------------------------------------- team data validation (admin editor + on-spot registration)
+import { cleanMembers, cleanSemester, cleanTeamName, MAX_MEMBERS } from "../src/lib/teamdata";
+const mem = (o: Record<string, unknown> = {}) => ({ name: "Asha", email: "Asha@Example.org", phone: "", isLeader: true, ...o });
+
+test("team data: names are trimmed, collapsed and length-limited", () => {
+  assert.deepEqual(cleanTeamName("  Alpha \n\t Squad  "), { ok: true, value: "Alpha Squad" });
+  assert.equal(cleanTeamName("A").ok, false);
+  assert.equal(cleanTeamName("x".repeat(81)).ok, false);
+  assert.deepEqual(cleanSemester("   "), { ok: true, value: null });
+  assert.equal(cleanSemester("y".repeat(41)).ok, false);
+});
+
+test("team data: members need one leader, valid distinct emails, sane phone, at most MAX_MEMBERS", () => {
+  const ok = cleanMembers([mem(), mem({ name: "Bhim", email: "bhim@example.org", isLeader: false, phone: "+91 98765-43210" })]);
+  assert.ok(ok.ok);
+  if (ok.ok) assert.equal(ok.value[0].email, "asha@example.org", "emails are lower-cased");
+  const bad = (v: unknown) => assert.equal(cleanMembers(v).ok, false, JSON.stringify(v).slice(0, 80));
+  bad([]); bad("x"); bad(null);
+  bad([mem({ isLeader: false })]);                                              // no leader
+  bad([mem(), mem({ email: "other@example.org" })]);                            // two leaders
+  bad([mem(), mem({ isLeader: false })]);                                       // duplicate email
+  bad([mem({ email: "not-an-email" })]);
+  bad([mem({ name: "" })]);
+  bad([mem({ phone: "call me maybe" })]);
+  bad(Array.from({ length: MAX_MEMBERS + 1 }, (_, i) => mem({ email: `m${i}@example.org`, isLeader: i === 0 })));
+  const evil = cleanMembers([mem({ name: "Ev\u0000il\r\nName" })]);
+  assert.ok(evil.ok && evil.value[0].name === "Ev il Name", "control characters are stripped");
+  const withId = cleanMembers([mem({ id: "3f2b8c1e-9a7d-4c55-8e0f-1234567890ab" }), mem({ id: "not-a-uuid", email: "b@example.org", isLeader: false })]);
+  assert.ok(withId.ok && withId.value[0].id && withId.value[1].id === undefined, "only real UUIDs survive as member ids");
+});
+
+// ---------------------------------------------------------------- admin submission rules
+import { parseAdminLink, parseAdminTime } from "../src/lib/adminsubmission";
+test("admin submission: any http(s) link is accepted (GitHub repos are labelled), dangerous schemes are not", () => {
+  const ok = (s: string) => { const r = parseAdminLink(s); assert.ok(r.ok, s); return r.ok ? r.value : null; };
+  assert.deepEqual(ok("https://github.com/team/project"), { url: "https://github.com/team/project", kind: "GITHUB" });
+  assert.equal(ok("https://github.com/team/project/tree/main/src")?.kind, "GITHUB");
+  assert.equal(ok("https://github.com/team")?.kind, "WEBSITE", "an org page is not a repo, but is still allowed here");
+  assert.equal(ok("http://192.168.1.20:3000/demo")?.kind, "WEBSITE", "LAN demos, http and IPs are fine for admins");
+  assert.equal(ok("  https://example.org/a b  ")?.url, "https://example.org/a%20b");
+  for (const bad of ["", "   ", "javascript:alert(1)", "data:text/html,hi", "file:///etc/passwd", "ftp://x.org/a", "not a url", "https://" + "a".repeat(2100)])
+    assert.equal(parseAdminLink(bad).ok, false, bad.slice(0, 40));
+});
+
+test("admin submission: time override is optional and sane", () => {
+  for (const empty of [undefined, null, "", "   "]) assert.deepEqual(parseAdminTime(empty), { ok: true, value: null });
+  const t = parseAdminTime("2026-12-12T10:30:00+05:30");
+  assert.ok(t.ok && t.value?.toISOString() === "2026-12-12T05:00:00.000Z");
+  for (const bad of ["yesterday", "1999-12-31T00:00:00Z", "2100-01-01T00:00:00Z", "2026-13-45"]) assert.equal(parseAdminTime(bad).ok, false, bad);
+});

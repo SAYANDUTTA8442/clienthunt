@@ -63,3 +63,23 @@ Not verified: live Supabase Storage (mock server only), bucket privacy in the da
 ## E. Deployment readiness: CONDITIONALLY READY
 
 Required: set Vercel variables (`DATABASE_URL` transaction pooler 6543, `SESSION_SECRET` 32+ chars, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET`, `PUBLIC_URL`) and validate with `npm run check:env -- --vercel`; run `db:init` and `storage:init` against Supabase; smoke-test a Preview deploy with real Storage and SMTP; run the mail worker on a separate always-on machine.
+
+## F. Feature additions (after the audit)
+
+| Feature | Files | Notes |
+|---|---|---|
+| Team login modes (`TEAM_LOGIN_MODE=password\|code-email\|email-only`; legacy `TEAM_LOGIN_NO_PASSWORD=true`) | `src/lib/teamlogin.ts`, `src/app/api/login/route.ts`, `LoginForm.tsx`, `login/page.tsx`, `env.ts` | Default stays `password`. Every mode still needs check-in. Production warns when relaxed. |
+| Admin can edit any team (name, semester, members, leader) | `src/app/api/admin/teams/[id]/route.ts`, `TeamEditor.tsx`, `AdminPanel.tsx`, `src/lib/teamdata.ts` | Exactly one leader enforced; code, QR, check-in, password, submission and marks are never touched; audited as `TEAM_UPDATED` without emails. |
+| On-spot registration (no check-in) | `src/app/register/page.tsx`, `RegisterForm.tsx`, `src/app/api/register/route.ts`, `src/lib/onspot.ts`, `src/app/api/admin/onspot/route.ts` | Closed until an admin opens it. Team is created checked in, everyone present, signed in immediately; credentials mail queued. Rate limited (5 per 10 min per IP, 300 per hour overall). Duplicate name and already-registered emails refused without revealing which email. No schema change: on-spot teams are marked by `source_key LIKE 'onspot:%'`. |
+
+**Defect found and fixed (introduced by my own earlier work):** `getTeam()` required `password_hash IS NOT NULL`, which is only set when the credentials mail is processed. In the no-password login modes, `/api/login` returned 200 but the session was rejected until then. `getTeam()` now only needs the hash in `password` mode (and never for on-spot teams). Verified live: `/dashboard` returns 200 for a checked-in team with no hash in `email-only` mode.
+
+**Contract note:** the `site` object returned by `/api/admin/teams` is asserted exactly by the existing e2e suite, so it was left unchanged; the browser builds the register URL from `site.base`.
+
+| Admin-entered submissions (link, image or both; manual time) | `src/app/api/admin/teams/[id]/submission/route.ts`, `src/lib/adminsubmission.ts`, `AdminSubmission.tsx`, `AdminPanel.tsx` (new ENTER SUBMISSION tab and a SUBMISSION button per team), `db/schema.sql` | Skips the open/closed window, rate limit, live-link check, GitHub-only rule, Drive verification and the 4 MB cap (8 MB here). Kept for safety: links must be http(s); images must really be PNG/JPG/GIF/WebP (checked by content; SVG refused). Time override sets both first-submitted (leaderboard order) and last-updated; left empty on an existing entry it keeps first-submitted and stamps last-updated with now. Audited as `SUBMISSION_SAVED` with `byAdmin`. Admin-entered links are stored as `VERIFIED` (the admin vouches; the server does not fetch them, so there is no SSRF surface). |
+
+**Schema change (required by this feature, idempotent):** `submissions.project_url`, `project_kind`, `project_check`, `logo_mode`, `logo_check` are now nullable so a link-only or image-only entry is valid. **Existing databases (including Supabase) must run `npm run db:init` once after deploying.** Readers were made null-safe (admin team table, CSV export, the team's own submit page).
+
+Verification after these additions: `tsc` clean, 58 of 58 unit tests, 28 of 28 e2e groups, production build compiles. The migration was also run twice against a database holding the old schema.
+
+Remaining risks specific to these features: on-spot registration is an open public form while enabled (rate limiting only, no CAPTCHA); relaxed login modes depend on emails (and codes) staying private.

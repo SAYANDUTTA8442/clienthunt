@@ -10,7 +10,7 @@ export async function GET() {
   if (me instanceof NextResponse) return me;
 
   const teams = await q(
-    `SELECT t.id, t.code, t.name, t.semester, t.checked_in_at,
+    `SELECT t.id, t.code, t.name, t.semester, t.checked_in_at, (t.source_key LIKE 'onspot:%') AS onspot,
             (t.password_hash IS NOT NULL) AS has_password,
             l.name AS leader_name, l.email AS leader_email,
             (SELECT count(*)::int FROM members m WHERE m.team_id=t.id) AS member_count,

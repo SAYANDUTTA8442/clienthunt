@@ -3,6 +3,7 @@ import { isHttps } from "./baseurl";
 import { can, isRole, type Perm, type Role } from "./permissions";
 import { SignJWT, jwtVerify } from "jose";
 import { q1 } from "./db";
+import { teamPasswordRequired } from "./teamlogin";
 
 const TEAM_COOKIE = "ch_team";
 const STAFF_COOKIE = "ch_staff";
@@ -63,8 +64,10 @@ export async function getTeam(): Promise<TeamRow | null> {
   const p = await verify<{ teamId?: string }>(jar.get(TEAM_COOKIE)?.value);
   if (!p?.teamId) return null;
   return q1<TeamRow>(
-    "SELECT id, code, name, semester, checked_in_at FROM teams WHERE id=$1 AND checked_in_at IS NOT NULL AND password_hash IS NOT NULL",
-    [p.teamId],
+    `SELECT id, code, name, semester, checked_in_at FROM teams
+     WHERE id=$1 AND checked_in_at IS NOT NULL
+       AND ($2::boolean = false OR password_hash IS NOT NULL OR source_key LIKE 'onspot:%')`,
+    [p.teamId, teamPasswordRequired()],
   );
 }
 

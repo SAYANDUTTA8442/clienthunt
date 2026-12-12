@@ -1,5 +1,6 @@
 import { buildPoolConfig, pickDatabaseUrl } from "./dbconfig";
 import { resolveStorageDriver } from "./storagedriver";
+import { teamLoginMode } from "./teamlogin";
 
 // NOTE: keep this module free of node:* imports and of ./storage (filesystem). instrumentation.ts imports it and
 // Next also compiles that file for a runtime without Node built-ins. tests/boundaries.test.ts enforces this.
@@ -58,5 +59,10 @@ export function checkEnv(env: Record<string, string | undefined>, mode: "web" | 
   if (prod && !env.PUBLIC_URL) warnings.push("PUBLIC_URL is not set. Auto-detection works, but setting it to your custom domain (https://...) is more robust behind Cloudflare.");
   if (prod && (env.OWNER_PASSWORD ?? "") === "change-me-owner-123") warnings.push("OWNER_PASSWORD is still the example value.");
   if (env.TRUST_CF_CONNECTING_IP === "true" && !env.PUBLIC_URL) warnings.push("TRUST_CF_CONNECTING_IP=true only makes sense when Cloudflare proxies the site (orange cloud).");
+  const loginMode = teamLoginMode(env);
+  if (prod && loginMode === "code-email")
+    warnings.push("Team login has no password (TEAM_LOGIN_NO_PASSWORD/TEAM_LOGIN_MODE=code-email): anyone who knows a checked-in team's code and a member's email can act as that team. Turn it off after the event.");
+  if (prod && loginMode === "email-only")
+    warnings.push("TEAM_LOGIN_MODE=email-only: anyone who knows ONE member's email address can sign in as that team (submit, replace logo) once it has checked in. Turn it off after the event.");
   return { errors, warnings };
 }

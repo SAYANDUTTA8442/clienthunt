@@ -65,7 +65,7 @@ const isBuiltin = (s: string) => s.startsWith("node:") || BUILTINS.has(s);
 // Packages that only make sense on the server (Node sockets/fs/crypto, secrets or request-scoped server APIs).
 const SERVER_ONLY_PACKAGES = ["pg", "bcryptjs", "nodemailer", "node-cron", "qrcode", "next/headers", "next/server"];
 // App modules that touch the database, the filesystem, private env or auth internals.
-const SERVER_ONLY_MODULES = ["db", "dbconfig", "storage", "auth", "guard", "baseurl", "siteurl", "settings", "users", "mail", "jobs", "checkin", "importer", "activity", "ratelimit", "safefetch", "submission", "qr"];
+const SERVER_ONLY_MODULES = ["db", "dbconfig", "storage", "auth", "guard", "baseurl", "siteurl", "settings", "users", "mail", "jobs", "checkin", "importer", "activity", "ratelimit", "safefetch", "submission", "qr", "onspot"];
 
 function offenders(root: string, { allowNext = false }: { allowNext?: boolean } = {}) {
   const { files, externals } = closure(root);
